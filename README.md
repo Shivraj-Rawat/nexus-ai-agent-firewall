@@ -7,10 +7,10 @@ A FastAPI backend that sits between an AI agent and its tools. Every action the 
 
 | Member | Area | Files |
 |---|---|---|
-| 1 – Rahul | Security detection | `backend/detector.py`, `tests/test_detector.py` (untouched) |
-| 2 – Shivraj | Backend + mock agent | `backend/main.py`, `agent.py`, `policy.py`, `tool_gateway.py`, `tools/mock_tools.py`, plus `approvals.py`, `scanner.py`, `firewall.py`, `permissions.py`, `schemas.py`, `util.py` |
-| 3 | Database (SQLite) | will replace `InMemoryStorage` in `backend/storage.py` (see below) |
-| 4 | Frontend | consumes the API contract below |
+| 1 – Rahul Kushwaha | Security detection | `backend/detector.py`, `tests/test_detector.py` (untouched) |
+| 2 – Shivraj Rawat | Backend + mock agent | `backend/main.py`, `agent.py`, `policy.py`, `tool_gateway.py`, `tools/mock_tools.py`, plus `approvals.py`, `scanner.py`, `firewall.py`, `permissions.py`, `schemas.py`, `util.py` |
+| 3 - Sanskriti Mishra | Database (SQLite) | will replace `InMemoryStorage` in `backend/storage.py` (see below) |
+| 4 - Shreya Shankar | Frontend | consumes the API contract below |
 
 ## Setup and run
 
