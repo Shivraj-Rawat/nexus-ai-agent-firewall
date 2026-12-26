@@ -10,9 +10,16 @@ import json
 import os
 import sqlite3
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from backend.storage import Storage
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "nexus.db"
+
+
+class StorageError(RuntimeError):
+    """The database could not be read or written. Callers must fail closed."""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS logs (
@@ -66,26 +73,32 @@ def _from_db(row: sqlite3.Row) -> Dict[str, Any]:
     data = dict(row)
     for column in ("arguments", "details"):
         if data.get(column) is not None:
-            data[column] = json.loads(data[column])
+            try:
+                data[column] = json.loads(data[column])
+            except (ValueError, TypeError) as exc:
+                raise StorageError(f"corrupt {column} data in the database") from exc
     return data
 
 
 class SqliteStorage(Storage):
     def __init__(self, path: Optional[str] = None) -> None:
-        self.path = str(path or os.environ.get("NEXUS_DB_PATH", "nexus.db"))
+        self.path = str(path or os.environ.get("NEXUS_DB_PATH") or DEFAULT_DB_PATH)
         with self._connect() as db:
             db.executescript(SCHEMA)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """Open a connection, save (commit) on success, always close."""
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
         try:
-            with db:
-                yield db
-        finally:
-            db.close()
+            db = sqlite3.connect(self.path, timeout=10)
+            db.row_factory = sqlite3.Row
+            try:
+                with db:
+                    yield db
+            finally:
+                db.close()
+        except sqlite3.Error as exc:
+            raise StorageError(f"database error: {exc}") from exc
 
     # ---------------------------------------------------------------- logs
     def add_log(self, entry: Dict[str, Any]) -> Dict[str, Any]:
@@ -101,6 +114,12 @@ class SqliteStorage(Storage):
             rows = db.execute("SELECT * FROM logs ORDER BY id DESC LIMIT ? OFFSET ?",
                               (limit, offset)).fetchall()
         return [_from_db(r) for r in rows]
+
+    def count_logs(self) -> List[Tuple[str, Optional[str], int]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT event, decision, COUNT(*) FROM logs "
+                              "GROUP BY event, decision").fetchall()
+        return [(r[0], r[1], r[2]) for r in rows]
 
     # ----------------------------------------------------------- approvals
     def save_approval(self, record: Dict[str, Any]) -> None:

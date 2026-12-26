@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 from typing_extensions import Annotated
 
 DEFAULT_USER = "demo-user"
@@ -17,6 +17,14 @@ UserId = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=64,
                       pattern=r"^[A-Za-z0-9_.-]+$"),
 ]
+def _encodable(value: str) -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("text contains invalid characters") from None
+    return value
+
+
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
@@ -27,12 +35,12 @@ class _Strict(BaseModel):
 # ----------------------------------------------------------------- requests
 class ScanRequest(_Strict):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
-                                           max_length=20000)]
+                                           max_length=20000), AfterValidator(_encodable)]
 
 
 class TaskRequest(_Strict):
     task: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
-                                           max_length=2000)]
+                                           max_length=2000), AfterValidator(_encodable)]
     user_id: UserId = DEFAULT_USER
 
 
@@ -42,8 +50,20 @@ class ApproveRequest(_Strict):
 
 
 # ---------------------------------------------------------------- responses
+class StatsResponse(BaseModel):
+    text_scans: int
+    agent_tasks: int
+    blocked: int
+    executed: int
+    pending_approvals: int
+    approved: int
+    rejected: int
+    expired: int
+
+
 class HealthResponse(BaseModel):
     status: str
+    database: str
     service: str
     version: str
 

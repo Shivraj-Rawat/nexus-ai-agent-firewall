@@ -1,4 +1,10 @@
 """Shared fixtures for the backend tests (Rahul's test_detector.py does not use them)."""
+import os
+import tempfile
+
+# Importing backend.main creates the default app; keep its database out of the repo.
+os.environ["NEXUS_DB_PATH"] = os.path.join(tempfile.mkdtemp(), "import.db")
+
 import pytest
 from fastapi.testclient import TestClient
 

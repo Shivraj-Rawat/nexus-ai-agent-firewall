@@ -8,6 +8,7 @@ Separation of duties:
 """
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
@@ -21,6 +22,8 @@ from backend.storage import InMemoryStorage, Storage
 from backend.tool_gateway import ToolGateway
 from backend.tools.mock_tools import MockToolbox
 from backend.util import collect_text
+
+logger = logging.getLogger("nexus.firewall")
 
 MAX_STEPS = 8
 _PREVIEW = 200
@@ -48,6 +51,14 @@ class Firewall:
         self.storage.add_log({"timestamp": self.clock(), "event": event, "user_id": user_id,
                               "tool": tool, "decision": decision, "risk_score": risk_score,
                               "reason": reason, "details": details})
+
+    def log_outcome(self, event: str, **fields: Any) -> None:
+        """Log something that ALREADY happened. A failing database must not turn
+        an executed action into an error response (which invites a retry)."""
+        try:
+            self.log(event, **fields)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("could not write audit entry %s: %s", event, exc)
 
     # --------------------------------------------------------------- scan
     @staticmethod
@@ -163,21 +174,56 @@ class Firewall:
                     "output": None, "error": None}
 
         rec = self.approvals.approve(approval_id, req.approver)
-        self.log("approval_approved", user_id=rec["user_id"], tool=rec["tool"],
-                 decision="ALLOW", reason=f"approved by {req.approver}", approval_id=approval_id)
+        try:
+            self.log("approval_approved", user_id=rec["user_id"], tool=rec["tool"],
+                     decision="ALLOW", reason=f"approved by {req.approver}",
+                     approval_id=approval_id)
+        except Exception:
+            # Nothing has run yet: put it back so the reviewer can retry.
+            self.storage.compare_and_update_approval(approval_id, "approved", {
+                "status": "pending", "decided_by": None, "decided_at": None,
+                "grant_signature": None})
+            raise
         res = self.gateway.execute(rec["tool"], rec["arguments"], rec["user_id"], approval_id)
-        current = self.approvals.get(approval_id)["status"]
+        try:
+            current = self.approvals.get(approval_id)["status"]
+        except Exception as exc:  # noqa: BLE001 - the action may already have run
+            if not res.allowed:
+                raise
+            logger.error("could not read approval after execution: %s", exc)
+            current = "used"
         if not res.allowed:
             self.log("gateway_denied", user_id=rec["user_id"], tool=rec["tool"],
                      decision="BLOCK", reason=res.reason, code=res.code, approval_id=approval_id)
             return {"approval_id": approval_id, "status": current, "executed": False,
                     "output": None, "error": f"Tool gateway denied: {res.reason}"}
-        self.log("tool_executed" if res.code == "ok" else "tool_error",
+        self.log_outcome("tool_executed" if res.code == "ok" else "tool_error",
                  user_id=rec["user_id"], tool=rec["tool"], decision="ALLOW",
                  reason=res.reason, approval_id=approval_id)
         return {"approval_id": approval_id, "status": current, "executed": True,
                 "output": res.output, "error": None if res.code == "ok" else res.reason}
 
     # ----------------------------------------------------------- misc views
+    def stats(self) -> Dict[str, int]:
+        """Totals computed from the stored audit log and approvals."""
+        rows = self.storage.count_logs()
+
+        def total(*events: str, decision: Optional[str] = None) -> int:
+            return sum(n for e, d, n in rows
+                       if e in events and (decision is None or d == decision))
+
+        approvals = self.approvals.list()
+        by_status = {s: sum(1 for a in approvals if a["status"] == s)
+                     for s in ("pending", "used", "rejected", "expired")}
+        return {"text_scans": total("scan", "detector_failure"),
+                "agent_tasks": total("task_received"),
+                "blocked": (total("task_blocked", "action_blocked", "gateway_denied")
+                            + total("scan", "detector_failure", decision="BLOCK")),
+                "executed": total("tool_executed"),
+                "pending_approvals": by_status["pending"],
+                "approved": by_status["used"],
+                "rejected": by_status["rejected"],
+                "expired": by_status["expired"]}
+
     def list_logs(self, limit: int, offset: int) -> List[Dict[str, Any]]:
         return self.storage.list_logs(limit, offset)

@@ -1,13 +1,8 @@
 """Storage boundary.
 
 ``Storage`` is the ONLY interface the firewall (agent, policy, approvals,
-gateway, API) uses to persist anything. ``InMemoryStorage`` is a temporary
-implementation so the backend runs standalone.
-
-MEMBER 3 (database): implement a ``SqliteStorage(Storage)`` in ``database.py``
-with the same method names/semantics and pass it to
-``create_app(storage=SqliteStorage(...))`` (or change the one default in
-``main.py``). Nothing else needs to change.
+gateway, API) uses to persist anything. ``InMemoryStorage`` is used by tests; the
+running app uses ``SqliteStorage`` (``backend/database.py``).
 
 Data shapes are plain ``dict``s (JSON-serialisable) so they map 1:1 to table
 rows. Approval record keys:
@@ -29,7 +24,8 @@ from __future__ import annotations
 import copy
 import threading
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from collections import Counter
+from typing import Any, Dict, List, Optional, Tuple
 
 
 class Storage(ABC):
@@ -41,6 +37,10 @@ class Storage(ABC):
     @abstractmethod
     def list_logs(self, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
         """Return log entries, newest first."""
+
+    @abstractmethod
+    def count_logs(self) -> List[Tuple[str, Optional[str], int]]:
+        """Return (event, decision, count) over the WHOLE audit log."""
 
     # ----------------------------------------------------------- approvals
     @abstractmethod
@@ -70,7 +70,7 @@ class Storage(ABC):
 
 
 class InMemoryStorage(Storage):
-    """Thread-safe, non-persistent storage. Replace with SQLite later."""
+    """Thread-safe, non-persistent storage."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -90,6 +90,11 @@ class InMemoryStorage(Storage):
         with self._lock:
             rows = list(reversed(self._logs))
             return copy.deepcopy(rows[offset: offset + limit])
+
+    def count_logs(self) -> List[Tuple[str, Optional[str], int]]:
+        with self._lock:
+            counts = Counter((r.get("event"), r.get("decision")) for r in self._logs)
+        return [(e, d, n) for (e, d), n in counts.items()]
 
     def save_approval(self, record: Dict[str, Any]) -> None:
         with self._lock:

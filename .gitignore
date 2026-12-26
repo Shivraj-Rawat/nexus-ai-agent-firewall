@@ -24,3 +24,8 @@ htmlcov/
 Thumbs.db
 .idea/
 .vscode/
+
+# NEXUS runtime data
+*.db
+*.db.secret
+*.db-journal

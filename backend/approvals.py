@@ -5,9 +5,10 @@ of {tool, arguments, user_id})``. It is
   * single-use  (approved -> used via an atomic compare-and-set in storage),
   * time-limited (``expires_at``; default 300 s),
   * tamper-evident (HMAC ``signature`` over the immutable fields, and a separate
-    ``grant_signature`` created only when a human approves). A record whose
-    fields or status were edited directly in storage fails verification and
-    never executes.
+    ``grant_signature`` created only when a human approves). Edited content, or
+    a forged "approved" status, fails verification. ``status`` itself is not
+    signed: someone with database write access can reset a used or rejected
+    record to pending, and a human would be asked to approve it again.
 
 State machine:  pending -> approved -> used
                 pending -> rejected | expired ;  approved -> expired
@@ -73,7 +74,8 @@ class ApprovalManager:
 
     def _sign(self, r: Dict[str, Any]) -> str:
         return self._mac("approval", r["id"], r["action_hash"], r["user_id"], r["tool"],
-                         repr(r["created_at"]), repr(r["expires_at"]))
+                         repr(r["created_at"]), repr(r["expires_at"]),
+                         r["risk_score"], r["reason"])
 
     def _grant_sign(self, r: Dict[str, Any], decided_by: str) -> str:
         return self._mac("grant", r["id"], r["action_hash"], decided_by, repr(r["expires_at"]))
